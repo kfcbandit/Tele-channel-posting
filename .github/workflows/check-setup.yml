@@ -1,0 +1,28 @@
+name: MaritimeMonday check setup
+
+# Run by hand from the Actions tab whenever posts land in the wrong place. It SENDS
+# NOTHING: it only asks Telegram what each secret points at (private chat, channel or
+# group) and whether the bot is allowed to post there, then prints the answer.
+
+on:
+  workflow_dispatch: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Check where the Telegram secrets point
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_REVIEW_CHAT_ID: ${{ secrets.TELEGRAM_REVIEW_CHAT_ID }}
+          TELEGRAM_CHANNEL_ID: ${{ secrets.TELEGRAM_CHANNEL_ID }}
+        run: python maritime_monday.py --check

@@ -5,10 +5,11 @@ name: MaritimeMonday draft
 
 on:
   schedule:
-    # 00:00 UTC on Mondays == 08:00 Singapore time (SGT = UTC+8).
+    # 23:37 UTC on Sundays == Monday 07:37 Singapore time (SGT = UTC+8).
+    # Deliberately NOT on the hour: GitHub queues ":00" jobs heavily, and the old
+    # "0 0 * * 1" slot was landing 3-6 hours late (11am-2:45pm SGT).
     # To change the time, convert your desired SGT time to UTC and edit below.
-    # (GitHub runs cron in UTC and may delay it a few minutes under load.)
-    - cron: "0 0 * * 1"
+    - cron: "37 23 * * 0"
   workflow_dispatch: {}   # also lets you run it by hand from the Actions tab
 
 jobs:

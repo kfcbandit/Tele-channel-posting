@@ -18,8 +18,8 @@ Every Monday morning ─► GitHub Actions runs the script
                         └─► PUBLISH the same post to the channel
 ```
 
-Both fire automatically every Monday ~08:00 SGT — you can also run either by hand from the
-Actions tab. Nothing is stored between runs; the draft and the published post use the same
+Both fire automatically every Monday morning (draft ~07:37 SGT, publish ~07:47 SGT) — you can
+also run either by hand from the Actions tab. Nothing is stored between runs; the draft and the published post use the same
 week's data, so they match.
 
 ## The weekly rule
@@ -66,7 +66,7 @@ That's it. The Monday schedule is already configured.
 
 It runs **fully automatically**:
 
-1. **Monday ~8am (SGT):** the bot posts the week's jobs to your channel **and** sends you a
+1. **Monday ~7:40am (SGT):** the bot posts the week's jobs to your channel **and** sends you a
    copy in your private chat.
 2. That's it — no action needed. Because publishing is automatic, the post goes out
    **unreviewed**, so glance at the private-chat copy and tweak the script's word lists if a
@@ -85,11 +85,44 @@ python3 maritime_monday.py --dry-run
 
 ## Changing the schedule time
 
-Edit the `cron` line in [.github/workflows/draft.yml](.github/workflows/draft.yml).
+Edit the `cron` line in **both** [.github/workflows/draft.yml](.github/workflows/draft.yml)
+and [.github/workflows/publish.yml](.github/workflows/publish.yml).
 GitHub uses **UTC**. Singapore is UTC+8, so subtract 8 hours:
-- `0 0 * * 1`  → Monday 08:00 SGT  (current setting)
-- `0 1 * * 1`  → Monday 09:00 SGT
-- `30 23 * * 0` → Monday 07:30 SGT (Sunday 23:30 UTC)
+- `37 23 * * 0` → Monday 07:37 SGT (Sunday 23:37 UTC) — current draft setting
+- `47 23 * * 0` → Monday 07:47 SGT (Sunday 23:47 UTC) — current publish setting
+- `13 1 * * 1`  → Monday 09:13 SGT
+
+Avoid minute `0` (e.g. `0 0 * * 1`). Everyone schedules on the hour, so GitHub queues those
+runs; this bot's ":00" runs used to arrive 3–6 hours late.
+
+## Troubleshooting
+
+### Posts land in my private chat with the bot, not the channel
+
+The bot sends the "publish" post to whatever chat the `TELEGRAM_CHANNEL_ID` secret names. If
+that secret holds your **private** chat id (the same kind of number as
+`TELEGRAM_REVIEW_CHAT_ID`), both posts end up in your bot chat and nothing reaches the channel.
+This usually happens when `get_chat_id.py` was run before anything was posted in the channel,
+so the only id it showed was the private one.
+
+The publish step now refuses to post to a private chat and fails with a clear error (GitHub
+emails you about failed runs), so this can't slip by silently again. To fix it:
+
+1. Make sure the bot is an **Administrator** of the channel with permission to **post messages**
+   (Channel → Manage channel → Administrators → Add admin → pick the bot).
+2. Find the channel's id:
+   - **Public channel:** just use its username with an `@`, e.g. `@yourchannel`.
+   - **Private channel:** open it at <https://web.telegram.org/a/>; the address bar ends in
+     `#-100…` — copy that number, minus sign included. (Or post something in the channel and run
+     `get_chat_id.py` again; use the id whose type is `channel`.)
+3. In the repo: **Settings → Secrets and variables → Actions → `TELEGRAM_CHANNEL_ID` → Update**,
+   paste the value from step 2, save.
+4. **Actions → MaritimeMonday check setup → Run workflow.** It sends nothing; it just prints
+   what each secret points at. You want `TELEGRAM_CHANNEL_ID: channel '…' — bot is administrator`
+   and a final "All good" line.
+
+The script also accepts `t.me/yourchannel` links, a bare `yourchannel`, and ids missing the
+`-100` prefix, so small differences in how the value is pasted won't trip it up.
 
 ## Links
 
@@ -144,5 +177,6 @@ To tune it, edit the `HEADER_PHRASES` list near the top of
 - The script reads the portal's own embedded data (no fragile scraping). If MaritimeONE
   ever rebuilds their site and the script stops finding jobs, that's the thing to revisit.
 - `--dry-run` (default) prints the post; `--send-draft` sends it to your review chat;
-  `--publish` sends it to the channel. Both build fresh from the portal — nothing is stored
+  `--publish` sends it to the channel (and refuses if that secret is a private chat);
+  `--check` reports where the secrets point without sending anything. Both build fresh from the portal — nothing is stored
   between runs. The GitHub workflows call the right one for you.
