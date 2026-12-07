@@ -21,7 +21,9 @@ produce the same post. Nothing is stored between runs and nothing is written to 
 Modes (CLI):
   --dry-run       Build and PRINT the post. No Telegram calls. (default)
   --send-draft    Build the post and send it to your private review chat.
-  --publish       Build the post and send it to the public channel.
+  --publish       Build the post and send it to the public channel. Refuses (and posts
+                  nothing) if TELEGRAM_CHANNEL_ID turns out to be a private chat.
+  --check         Report where each Telegram secret points. Sends nothing.
 
 Environment variables:
   TELEGRAM_BOT_TOKEN       Bot token from @BotFather            (needed for --send-draft / --publish)
@@ -428,6 +430,109 @@ def split_message(text, limit=TELEGRAM_LIMIT - 40):
     return chunks
 
 
+def telegram_api(token, method, **params):
+    """Call a Telegram Bot API method and return its JSON reply (never raises on HTTP errors)."""
+    resp = requests.post(f"https://api.telegram.org/bot{token}/{method}", json=params, timeout=30)
+    try:
+        return resp.json()
+    except ValueError:
+        return {"ok": False, "description": f"HTTP {resp.status_code} with a non-JSON reply"}
+
+
+def normalise_chat_id(raw):
+    """Accept the forms people tend to paste into the secret: @name, name, t.me/name,
+    https://t.me/name, -100…, or a plain number. Usernames come back as '@name'."""
+    value = (raw or "").strip()
+    link = re.fullmatch(r"(?:https?://)?(?:www\.)?t(?:elegram)?\.me/(?:s/)?@?([A-Za-z0-9_]{4,})/?",
+                        value)
+    if link:
+        return "@" + link.group(1)
+    if re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{3,}", value):
+        return "@" + value
+    return value
+
+
+def get_chat(token, chat_id):
+    """Look a chat up. Returns (working_chat_id, chat_dict, None) or (chat_id, None, error)."""
+    data = telegram_api(token, "getChat", chat_id=chat_id)
+    if data.get("ok"):
+        return chat_id, data["result"], None
+    # Telegram Web and t.me/c/… links show channel ids without the "-100" prefix.
+    text = str(chat_id)
+    if re.fullmatch(r"-?\d+", text) and not text.startswith("-100"):
+        alt = "-100" + text.lstrip("-")
+        retry = telegram_api(token, "getChat", chat_id=alt)
+        if retry.get("ok"):
+            return alt, retry["result"], None
+    return chat_id, None, data.get("description", "unknown error")
+
+
+def resolve_channel(token, raw):
+    """Return (chat_id, chat) to publish to. Exits with a clear message, rather than posting
+    somewhere unexpected, if TELEGRAM_CHANNEL_ID is unknown or is a private (1-to-1) chat."""
+    chat_id, chat, error = get_chat(token, normalise_chat_id(raw))
+    if chat is None:
+        sys.exit(f"Error: Telegram can't find the chat in TELEGRAM_CHANNEL_ID ({error}).\n"
+                 "Set it to the channel's @username, or its numeric id starting with -100, and "
+                 "make sure the bot is an administrator of the channel.")
+    if chat.get("type") == "private":
+        sys.exit("Error: TELEGRAM_CHANNEL_ID points at a PRIVATE chat with the bot, not a "
+                 "channel, so the post would land in the bot chat instead of the channel.\n"
+                 "Fix: set the TELEGRAM_CHANNEL_ID secret to the channel's @username or its "
+                 "-100… id (see 'Troubleshooting' in the README). Nothing was posted.")
+    return chat_id, chat
+
+
+def check_setup():
+    """Report where each secret points and whether the bot can post there. Sends nothing."""
+    token = require_env("TELEGRAM_BOT_TOKEN")
+    me = telegram_api(token, "getMe")
+    if not me.get("ok"):
+        sys.exit(f"Error: Telegram rejected TELEGRAM_BOT_TOKEN ({me.get('description')}).")
+    bot = me["result"]
+    print(f"Bot: @{bot.get('username')}")
+
+    problems, found = [], {}
+    for name in ("TELEGRAM_REVIEW_CHAT_ID", "TELEGRAM_CHANNEL_ID"):
+        raw = (os.environ.get(name) or "").strip()
+        if not raw:
+            print(f"{name}: not set")
+            problems.append(f"{name} is not set.")
+            continue
+        chat_id, chat, error = get_chat(token, normalise_chat_id(raw))
+        if chat is None:
+            print(f"{name}: NOT FOUND ({error})")
+            problems.append(f"{name}: Telegram can't find that chat.")
+            continue
+        found[name] = chat.get("id")
+        kind = chat.get("type")
+        line = f"{name}: {kind}" + ("" if kind == "private" else f" '{chat.get('title', '')}'")
+        if kind in ("channel", "group", "supergroup"):
+            member = telegram_api(token, "getChatMember", chat_id=chat_id, user_id=bot["id"])
+            info = member.get("result", {}) if member.get("ok") else {}
+            status = info.get("status", "unknown")
+            line += f" — bot is {status}"
+            if kind == "channel" and (status != "administrator"
+                                      or info.get("can_post_messages") is False):
+                problems.append(f"{name}: the bot must be a channel administrator "
+                                "with permission to post messages.")
+        print(line)
+
+    if found.get("TELEGRAM_CHANNEL_ID") is not None:
+        if found["TELEGRAM_CHANNEL_ID"] == found.get("TELEGRAM_REVIEW_CHAT_ID"):
+            problems.append("TELEGRAM_CHANNEL_ID and TELEGRAM_REVIEW_CHAT_ID are the same chat.")
+        if found["TELEGRAM_CHANNEL_ID"] > 0:   # positive ids are always 1-to-1 private chats
+            problems.append("TELEGRAM_CHANNEL_ID is a private chat with the bot, not the "
+                            "channel — publish posts would land in the bot chat.")
+
+    if problems:
+        print("\nProblems found:")
+        for p in problems:
+            print(f"  - {p}")
+        sys.exit(1)
+    print("\nAll good: drafts go to the review chat and publish goes to the channel.")
+
+
 def telegram_send(token, chat_id, text):
     url = f"https://api.telegram.org/bot{token}/sendMessage"
     for chunk in split_message(text):
@@ -462,7 +567,20 @@ def main():
     group.add_argument("--dry-run", action="store_true", help="Print the post; no Telegram (default).")
     group.add_argument("--send-draft", action="store_true", help="Build the post and send it to your private review chat.")
     group.add_argument("--publish", action="store_true", help="Build the post and send it to the public channel.")
+    group.add_argument("--check", action="store_true",
+                       help="Check where each Telegram secret points. Sends nothing.")
     args = parser.parse_args()
+
+    if args.check:
+        check_setup()
+        return
+
+    # Check the publish target BEFORE building, so a wrong secret fails fast and loudly
+    # instead of quietly posting into the bot's private chat.
+    channel = channel_chat = None
+    if args.publish:
+        token = require_env("TELEGRAM_BOT_TOKEN")
+        channel, channel_chat = resolve_channel(token, require_env("TELEGRAM_CHANNEL_ID"))
 
     window = previous_week_window()
     jobs = fetch_jobs()
@@ -472,14 +590,12 @@ def main():
 
     if args.send_draft:
         token = require_env("TELEGRAM_BOT_TOKEN")
-        review = require_env("TELEGRAM_REVIEW_CHAT_ID")
+        review = normalise_chat_id(require_env("TELEGRAM_REVIEW_CHAT_ID"))
         telegram_send(token, review, message)
-        print(f"Draft sent to review chat {review}.")
+        print("Draft sent to the review chat.")
     elif args.publish:
-        token = require_env("TELEGRAM_BOT_TOKEN")
-        channel = require_env("TELEGRAM_CHANNEL_ID")
         telegram_send(token, channel, message)
-        print(f"Published to channel {channel}.")
+        print(f"Published to {channel_chat.get('type')} '{channel_chat.get('title', '')}'.")
     else:
         print(message)
 

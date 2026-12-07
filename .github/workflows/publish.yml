@@ -6,9 +6,10 @@ name: MaritimeMonday publish
 
 on:
   schedule:
-    # 00:00 UTC on Mondays == 08:00 Singapore time (SGT = UTC+8). Same as the draft.
-    # To change the time, convert your desired SGT time to UTC and edit below.
-    - cron: "0 0 * * 1"
+    # 23:47 UTC on Sundays == Monday 07:47 Singapore time (SGT = UTC+8), ten minutes
+    # after the draft. Kept off the hour for the same reason as the draft (":00" slots
+    # were running 3-6 hours late). Convert your desired SGT time to UTC to change it.
+    - cron: "47 23 * * 0"
   workflow_dispatch: {}   # also lets you run it by hand from the Actions tab
 
 jobs:
@@ -24,7 +25,7 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
-      - name: Publish the saved draft to the channel
+      - name: Publish this week's post to the channel
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHANNEL_ID: ${{ secrets.TELEGRAM_CHANNEL_ID }}
