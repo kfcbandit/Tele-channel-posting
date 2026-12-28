@@ -6,13 +6,43 @@ name: MaritimeMonday publish
 
 on:
   schedule:
-    # 00:00 UTC on Mondays == 08:00 Singapore time (SGT = UTC+8). Same as the draft.
-    # To change the time, convert your desired SGT time to UTC and edit below.
-    - cron: "0 0 * * 1"
+    # Aim: the post reaches the channel at 09:30 Singapore time every Monday.
+    # GitHub often starts scheduled runs hours late, so this one is queued just after
+    # midnight SGT (16:07 UTC on Sunday) and the wait jobs below hold it until 09:30.
+    # To change the send time, edit SEND_AT below, not the cron line.
+    - cron: "7 16 * * 0"
   workflow_dispatch: {}   # also lets you run it by hand from the Actions tab
 
+env:
+  SEND_AT: "09:30"   # Singapore time, 24-hour clock
+
 jobs:
+  # Two waits because GitHub stops any single job after 6 hours.
+  wait-1:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - name: Wait for the send time
+        if: github.event_name == 'schedule'   # runs started by hand send at once
+        run: |
+          left=$(( $(TZ=Asia/Singapore date -d "$SEND_AT" +%s) - $(date +%s) ))
+          if [ "$left" -gt 19800 ]; then left=19800; fi
+          if [ "$left" -gt 0 ]; then echo "Waiting ${left}s"; sleep "$left"; fi
+
+  wait-2:
+    needs: wait-1
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - name: Wait for the send time
+        if: github.event_name == 'schedule'   # runs started by hand send at once
+        run: |
+          left=$(( $(TZ=Asia/Singapore date -d "$SEND_AT" +%s) - $(date +%s) ))
+          if [ "$left" -gt 19800 ]; then left=19800; fi
+          if [ "$left" -gt 0 ]; then echo "Waiting ${left}s"; sleep "$left"; fi
+
   publish:
+    needs: wait-2
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
