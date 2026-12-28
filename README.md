@@ -18,7 +18,8 @@ Every Monday morning ─► GitHub Actions runs the script
                         └─► PUBLISH the same post to the channel
 ```
 
-Both fire automatically every Monday ~08:00 SGT — you can also run either by hand from the
+Both fire automatically every Monday: the draft at 09:30 SGT, the channel post from 08:00 SGT
+(GitHub often starts it hours late). You can also run either by hand from the
 Actions tab. Nothing is stored between runs; the draft and the published post use the same
 week's data, so they match.
 
@@ -66,8 +67,8 @@ That's it. The Monday schedule is already configured.
 
 It runs **fully automatically**:
 
-1. **Monday ~8am (SGT):** the bot posts the week's jobs to your channel **and** sends you a
-   copy in your private chat.
+1. **Monday (SGT):** the bot sends you a copy in your private chat at 09:30, and posts the
+   week's jobs to your channel some time after 08:00.
 2. That's it — no action needed. Because publishing is automatic, the post goes out
    **unreviewed**, so glance at the private-chat copy and tweak the script's word lists if a
    line ever reads oddly (see "Good to know").
@@ -85,11 +86,12 @@ python3 maritime_monday.py --dry-run
 
 ## Changing the schedule time
 
-Edit the `cron` line in [.github/workflows/draft.yml](.github/workflows/draft.yml).
-GitHub uses **UTC**. Singapore is UTC+8, so subtract 8 hours:
-- `0 0 * * 1`  → Monday 08:00 SGT  (current setting)
-- `0 1 * * 1`  → Monday 09:00 SGT
-- `30 23 * * 0` → Monday 07:30 SGT (Sunday 23:30 UTC)
+**Draft:** edit `SEND_AT` in [.github/workflows/draft.yml](.github/workflows/draft.yml), in
+Singapore time. The run is queued just after midnight and waits until then, because GitHub
+often starts scheduled runs hours late. Leave its `cron` line alone.
+
+**Channel post:** edit the `cron` line in [.github/workflows/publish.yml](.github/workflows/publish.yml).
+It uses **UTC**, so subtract 8 hours: `0 0 * * 1` → Monday 08:00 SGT (current setting).
 
 ## Links
 
